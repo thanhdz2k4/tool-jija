@@ -1,0 +1,38 @@
+version: '3.8'
+
+services:
+  jija-tool:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: jija-tool
+    ports:
+      - "8501:8501"
+    environment:
+      # Jira Configuration
+      - JIRA_URL=${JIRA_URL:-https://work.horusjsc.com}
+      
+      # Google Gemini API
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY}
+      - GEMINI_BASE_URL=${GEMINI_BASE_URL:-https://aiplatform.googleapis.com/v1}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.5-pro}
+      
+      # Custom Fields
+      - AC_FIELD_ID=${AC_FIELD_ID:-customfield_10100}
+    
+    # Mount .env file để load environment variables
+    env_file:
+      - .env
+    
+    # Restart policy
+    restart: unless-stopped
+    
+    # Resource limits (optional)
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 512M

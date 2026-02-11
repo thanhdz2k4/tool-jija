@@ -1,0 +1,124 @@
+example:
+Expected:
+acceptance criteria:
+Tài liệu mô tả rõ flow Connect Facebook để đăng bài (OAuth → list pages → select page → post).
+
+ Xác định rõ permissions cần xin cho MVP (tối thiểu pages_show_list, pages_manage_posts, thường kèm pages_read_engagement).
+
+ POC chứng minh gọi được /me/accounts và lấy được Page token (không bị empty do thiếu grant Page).
+
+ POC đăng thành công 1 post lên /{page_id}/feed bằng Page token, nhận về post_id.
+
+ Có checklist App Review (bằng chứng flow + mô tả quyền) để go-live.
+
+
+Description:
+Context
+
+Bạn cần “liên kết Facebook” theo hướng Facebook Page Publishing để hệ thống có thể đăng bài tuyển dụng lên Page của khách hàng (thường là đăng lên Page feed). Đây là hướng MVP an toàn vì “Jobs feature” đã từng bị ngừng và gần đây mới được nói là quay lại ở một số khu vực, nên phụ thuộc “Jobs listing” dễ rủi ro; Page post thì ổn định hơn.
+
+Requirements
+1) Luồng chuẩn để “liên kết Facebook để đăng bài”
+
+Bước A — Tạo Meta App & cấu hình Login
+
+Tạo App trên Meta for Developers, bật Facebook Login.
+
+Cấu hình Valid OAuth Redirect URIs theo dev/staging/prod.
+
+App ở Live mode nếu muốn khách hàng thật kết nối (không chỉ tester/dev).
+
+Bước B — OAuth (Authorization Code) để lấy User Access Token
+
+Người dùng admin của khách hàng bấm “Connect Facebook”.
+
+Backend nhận code + state, exchange để lấy User Access Token.
+
+Request permissions (MVP thường cần):
+
+pages_show_list (để lấy danh sách Page quản trị)
+
+pages_manage_posts (để đăng bài lên Page)
+
+thường đi kèm pages_read_engagement trong nhiều flow Pages API
+
+Lưu ý: các permission cũ như manage_pages/publish_pages đã bị thay thế bằng nhóm permission mới, nên nếu hệ thống bạn còn dùng tên cũ sẽ lỗi “Invalid Scopes”.
+
+Bước C — Lấy danh sách Page & Page Access Token
+
+Dùng User Access Token gọi endpoint /me/accounts để lấy Page mà user quản trị (kèm page_id, name, và page access token).
+
+Cho khách hàng chọn Page (1 hoặc nhiều), lưu selected_page_id + page_access_token (mã hoá khi lưu DB).
+
+Pitfall phổ biến: /me/accounts trả rỗng hoặc thiếu Page do user chưa tick cho phép app truy cập Page (granular Page permission) hoặc thiếu quyền cần thiết.
+
+Bước D — Đăng bài tuyển dụng lên Page feed
+
+Dùng Page Access Token gọi POST /{page_id}/feed với message (và link nếu muốn gắn URL JD).
+
+Lưu lại facebook_post_id để tracking/audit.
+
+2) App Review / Production readiness (rất hay vướng)
+
+Các quyền liên quan Pages (đặc biệt pages_manage_posts) thường cần App Review / Business verification trước khi dùng cho user thật; nếu reviewer không verify được flow “chọn Page + đăng bài” rất dễ bị reject.
+
+Checklist chuẩn bị review:
+
+video/screencast: connect → chọn Page → bấm “Đăng tuyển” → thấy post xuất hiện trên Page
+
+mô tả rõ use-case “publish job posts to Pages”, dữ liệu nào đọc/ghi.
+
+3) Bảo mật & vận hành (MVP)
+
+Lưu token encrypted at rest, không log token.
+
+Có idempotency_key để chống đăng trùng khi retry.
+
+Map lỗi chuẩn:
+
+401/403: token/permission
+
+429: rate limit (retryable)
+
+5xx/timeout: retryable
+
+
+Facts:
+Acceptance criteria:
+* (!) Một service khác trong hệ thống có thể gọi thành công đến endpoint {{POST /api/v1/send-email}} với payload hợp lệ, và email được gửi tới hộp thư của người nhận trong vòng *tối đa 60 giây*.
+* (!) Khi gọi API với payload thiếu trường bắt buộc (ví dụ: {{to}} hoặc {{subject}}), hệ thống phải trả về mã lỗi {{400 Bad Request}} kèm theo một thông báo lỗi rõ ràng.
+* (!) Toàn bộ thông tin xác thực (credentials) của Gmail PHẢI được đọc từ biến môi trường (environment variables). Việc này sẽ được xác nhận thông qua một buổi code review.
+* (!) Mọi yêu cầu gửi email (cả thành công và thất bại) đều phải được ghi log (logging) với đầy đủ thông tin: ID của request, địa chỉ người nhận, và trạng thái xử lý.
+
+---
+*Độ khó:* Trung bình
+
+*Level nhân sự yêu cầu:* Middle Backend Developer (2+ năm kinh nghiệm)
+
+Description:
+Chắc chắn rồi! Với vai trò là một BA/PO, tôi sẽ chuyển đổi yêu cầu ngắn gọn của bạn thành một tài liệu kỹ thuật (technical ticket/story) hoàn chỉnh, rõ ràng và sẵn sàng để đội ngũ phát triển có thể bắt tay vào thực hiện.
+
+***
+
+h2. *TICKET: Xây Dựng Service Hub Tập Trung Để Gửi Email Qua Gmail*
+
+h3. *Context*
+Hiện tại, nhiều microservice trong hệ thống của chúng ta đang tự triển khai logic gửi email một cách độc lập. Tình trạng phân mảnh này dẫn đến một số vấn đề nghiêm trọng: (1) Rủi ro bảo mật do lưu trữ credentials của Gmail ở nhiều nơi; (2) Khó khăn trong việc bảo trì, nâng cấp và giám sát khi logic gửi email bị trùng lặp; (3) Không thể kiểm soát và tối ưu hóa lượng email gửi đi, dễ dẫn đến việc bị Gmail giới hạn (rate limiting).
+
+Việc xây dựng một *"Gmail Service Hub"* tập trung sẽ giải quyết triệt để các vấn đề trên. Service này sẽ đóng vai trò là một cổng duy nhất, chịu trách nhiệm cho toàn bộ hoạt động gửi email của hệ thống. Giá trị mang lại là rất lớn: chúng ta sẽ *tăng cường bảo mật* bằng cách quản lý credentials tại một nơi duy nhất, *đơn giản hóa việc bảo trì*, và tạo ra một lớp trừu tượng (abstraction layer) cho phép *dễ dàng thay thế nhà cung cấp dịch vụ email* trong tương lai (ví dụ: từ Gmail sang AWS SES, SendGrid) mà không ảnh hưởng đến các service khác.
+
+h3. *Requirements*
+Để hoàn thành tác vụ này, kỹ sư được giao nhiệm vụ sẽ cần thực hiện một chuỗi các công việc kỹ thuật với tổng thời gian ước tính là *32 giờ làm việc (tương đương 4 ngày công)*.
+
+Đầu tiên, bạn sẽ cần khởi tạo và cấu hình hạ tầng. Công việc này bao gồm việc thiết lập *một (1)* server trên nền tảng cloud (ví dụ: AWS EC2 t3.micro hoặc máy ảo tương đương trên GCP/Azure), cài đặt môi trường chạy (như Node.js, Python), và cấu hình các rule về network security group để đảm bảo an toàn.
+
+Tiếp theo, bạn sẽ phát triển một microservice độc lập trên server này. Service sẽ phơi ra *một (1)* API endpoint chính theo phương thức {{POST}}, ví dụ: {{/api/v1/send-email}}. Endpoint này sẽ nhận payload chứa các thông tin cần thiết như người nhận, tiêu đề, và nội dung email. Toàn bộ logic kết nối và xác thực với SMTP của Gmail sẽ được đóng gói bên trong service này, sử dụng *ít nhất hai (2)* biến môi trường ({{GMAIL_USER}}, {{GMAIL_APP_PASSWORD}}) để lưu trữ credentials một cách an toàn, tuyệt đối không hardcode trong mã nguồn.
+
+Để đảm bảo chất lượng, bạn cần viết *tối thiểu mười (10)* unit test để kiểm tra các hàm xử lý logic và validation dữ liệu đầu vào. Song song đó, cần thực hiện *ít nhất ba (3)* kịch bản integration test để xác thực toàn bộ luồng hoạt động: (1) Gửi email thành công, (2) Xử lý lỗi khi payload không hợp lệ, và (3) Xử lý lỗi khi không thể kết nối tới Gmail.
+
+Cuối cùng, bạn sẽ triển khai service lên server đã chuẩn bị và tạo tài liệu hướng dẫn sử dụng API (API Documentation) cho *một (1)* endpoint đã tạo, mô tả rõ cấu trúc payload, các response code và ví dụ cụ thể.
+
+
+
+
+
